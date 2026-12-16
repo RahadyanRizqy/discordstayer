@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DiscordStayer Control</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .container {
+      background: #16213e;
+      border-radius: 12px;
+      padding: 2rem;
+      max-width: 480px;
+      width: 90%;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+    }
+    h1 {
+      text-align: center;
+      color: #7289da;
+      margin-bottom: 1.5rem;
+      font-size: 1.6rem;
+    }
+    .status-card {
+      background: #0f3460;
+      border-radius: 8px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 0.3rem 0;
+      font-size: 0.9rem;
+    }
+    .status-label { color: #a0a0b0; }
+    .status-value { color: #43b581; font-weight: 600; }
+    .status-value.offline { color: #f04747; }
+    .status-value.muted { color: #faa61a; }
+    .btn-group {
+      display: flex;
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+    button {
+      flex: 1;
+      padding: 0.75rem;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+    button:hover { opacity: 0.85; }
+    button:active { transform: scale(0.97); }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-danger {
+      background: #f04747;
+      color: #fff;
+    }
+    .btn-success {
+      background: #43b581;
+      color: #fff;
+    }
+    .btn-secondary {
+      background: #4a4a6a;
+      color: #e0e0e0;
+      width: 100%;
+      margin-top: 1rem;
+    }
+    .login-form {
+      display: none;
+    }
+    .login-form.visible { display: block; }
+    .login-form input {
+      width: 100%;
+      padding: 0.75rem;
+      border: 1px solid #4a4a6a;
+      border-radius: 8px;
+      background: #0f3460;
+      color: #e0e0e0;
+      font-size: 1rem;
+      margin-bottom: 1rem;
+      outline: none;
+    }
+    .login-form input:focus { border-color: #7289da; }
+    .login-form button { width: 100%; }
+    .app-content { display: none; }
+    .app-content.visible { display: block; }
+    .connection-indicator {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 0.4rem;
+      background: #f04747;
+    }
+    .connection-indicator.connected { background: #43b581; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🎮 DiscordStayer</h1>
+
+    <!-- Login Form -->
+    <div id="loginForm" class="login-form">
+      <input type="password" id="passwordInput" placeholder="Masukkan password...">
+      <button class="btn-success" onclick="login()">Login</button>
+    </div>
+
+    <!-- App Content -->
+    <div id="appContent" class="app-content">
+      <div class="status-card">
+        <div class="status-row">
+          <span class="status-label">Status</span>
+          <span id="connStatus" class="status-value offline"><span class="connection-indicator"></span>Disconnected</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">Channel</span>
+          <span id="channelName" class="status-value">-</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">Deafen</span>
+          <span id="selfDeaf" class="status-value">-</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">Mute</span>
+          <span id="selfMute" class="status-value">-</span>
+        </div>
+        <div class="status-row">
+          <span class="status-label">Uptime</span>
+          <span id="uptime" class="status-value">-</span>
+        </div>
+      </div>
+
+      <div class="btn-group">
+        <button class="btn-danger" id="btnLeave" onclick="leaveVoice()">🚪 Leave</button>
+        <button class="btn-success" id="btnRejoin" onclick="rejoinVoice()">🔄 Rejoin</button>
+      </div>
+
+      <button class="btn-secondary" onclick="logout()">Logout</button>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    let startedAt = Date.now();
+
+    // Uptime timer
+    setInterval(() => {
+      const el = document.getElementById('uptime');
+      if (!el) return;
+      const s = Math.floor((Date.now() - startedAt) / 1000);
+      const d = Math.floor(s / 86400);
+      const h = Math.floor((s % 86400) / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const sec = s % 60;
+      el.textContent = `${d}d ${h}h ${m}m ${sec}s`;
+    }, 1000);
+
+    // Auth check
+    async function checkAuth() {
+      try {
+        const res = await fetch('/api/auth-status');
+        const data = await res.json();
+        if (data.authenticated) {
+          showApp();
+        } else {
+          showLogin();
+        }
+      } catch (e) {
+        showLogin();
+      }
+    }
+
+    function showLogin() {
+      document.getElementById('loginForm').classList.add('visible');
+      document.getElementById('appContent').classList.remove('visible');
+    }
+
+    function showApp() {
+      document.getElementById('loginForm').classList.remove('visible');
+      document.getElementById('appContent').classList.add('visible');
+    }
+
+    async function login() {
+      const pw = document.getElementById('passwordInput').value;
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pw })
+      });
+      if (res.ok) {
+        document.getElementById('passwordInput').value = '';
+        showApp();
+      } else {
+        alert('Password salah!');
+      }
+    }
+
+    async function logout() {
+      await fetch('/api/logout', { method: 'POST' });
+      showLogin();
+    }
+
+    async function leaveVoice() {
+      document.getElementById('btnLeave').disabled = true;
+      try {
+        await fetch('/api/voice/leave', { method: 'POST' });
+      } catch (e) {}
+      document.getElementById('btnLeave').disabled = false;
+    }
+
+    async function rejoinVoice() {
+      document.getElementById('btnRejoin').disabled = true;
+      try {
+        await fetch('/api/voice/rejoin', { method: 'POST' });
+      } catch (e) {}
+      document.getElementById('btnRejoin').disabled = false;
+    }
+
+    // Socket events
+    socket.on('voice:state', (state) => {
+      const connEl = document.getElementById('connStatus');
+      const channelEl = document.getElementById('channelName');
+      const deafEl = document.getElementById('selfDeaf');
+      const muteEl = document.getElementById('selfMute');
+      const btnLeave = document.getElementById('btnLeave');
+      const btnRejoin = document.getElementById('btnRejoin');
+
+      if (state.connected) {
+        connEl.className = 'status-value';
+        connEl.innerHTML = '<span class="connection-indicator connected"></span>Connected';
+        channelEl.textContent = state.channelName || state.channelId;
+        channelEl.className = 'status-value';
+        deafEl.textContent = state.selfDeaf ? '🔇 Ya' : '🔊 Tidak';
+        deafEl.className = state.selfDeaf ? 'status-value muted' : 'status-value';
+        muteEl.textContent = state.selfMute ? '🔇 Ya' : '🎤 Tidak';
+        muteEl.className = state.selfMute ? 'status-value muted' : 'status-value';
+        btnLeave.disabled = false;
+        btnRejoin.disabled = false;
+      } else {
+        connEl.className = 'status-value offline';
+        connEl.innerHTML = '<span class="connection-indicator"></span>Disconnected';
+        channelEl.textContent = '-';
+        deafEl.textContent = '-';
+        muteEl.textContent = '-';
+        btnLeave.disabled = true;
+        btnRejoin.disabled = false;
+      }
+    });
+
+    // Enter key for login
+    document.getElementById('passwordInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') login();
+    });
+
+    // Initial check
+    checkAuth();
+  </script>
+</body>
+</html>
